@@ -71,11 +71,11 @@ test('the theme\'s success below 80, warning from 80, error from 90', async () =
   expect(meterColor(120)).toBe('error')
 })
 
-test('one meter per known percentage', async () => {
-  expect(meters({ contextPercent: 42, limits: [{ kind: 'five_hour', percentUsed: 23.5 }] }))
+test('one meter per known percentage, and none for the 5-hour limit Claude dropped', async () => {
+  expect(meters({ contextPercent: 42, limits: [{ kind: 'five_hour', percentUsed: 23.5 }, { kind: 'seven_day', percentUsed: 40 }] }))
     .toEqual([
       { key: 'context', label: '컨텍스트', percent: 42 },
-      { key: 'five_hour', label: '5시간', percent: 23.5 },
+      { key: 'seven_day', label: '7일', percent: 40 },
     ])
 })
 
@@ -255,20 +255,14 @@ test('draws the countdown beside the 7-day bar, with no cost on a subscription, 
 })
 
 test('hovering a limit meter tells when it resets, with the 7-day countdown rules', async () => {
-  const u = {
-    contextPercent: 30,
-    limits: [
-      { kind: 'five_hour', percentUsed: 23, resetsAt: '2026-10-11T08:13:00Z' },
-      { kind: 'seven_day', percentUsed: 40, resetsAt: RESETS_AT },
-    ],
-  }
-  const [context, five, seven] = meters(u)
-  expect(hoverText(u, five!, NOW)).toBe('23% · 2시간 13분 후 초기화')
-  expect(hoverText(u, five!, NOW + 2 * 3600_000)).toBe('23% · 13분 후 초기화')
+  const u = { contextPercent: 30, limits: [{ kind: 'seven_day', percentUsed: 40, resetsAt: RESETS_AT }] }
+  const [context, seven] = meters(u)
   expect(hoverText(u, seven!, NOW)).toBe('40% · 3일 0시간 후 초기화')
+  expect(hoverText(u, seven!, NOW + 72 * 3600_000 - (2 * 60 + 13) * 60_000)).toBe('40% · 2시간 13분 후 초기화')
+  expect(hoverText(u, seven!, NOW + 72 * 3600_000 - 13 * 60_000)).toBe('40% · 13분 후 초기화')
   expect(hoverParts(u, seven!, NOW)).toEqual({ percent: '40%', reset: '3일 0시간 후 초기화' })
   expect(hoverText(u, context!, NOW)).toBe('30%')
-  expect(hoverText({ limits: [{ kind: 'five_hour', percentUsed: 23 }] }, five!, NOW)).toBe('23%')
+  expect(hoverText({ limits: [{ kind: 'seven_day', percentUsed: 40 }] }, seven!, NOW)).toBe('40%')
 })
 
 const RESET_MEASURE = {
@@ -285,8 +279,7 @@ test('the terminal reverses the hover over the bar cells', async ($, on) => {
   on('session.measure', ($, e) => ({ changed: e.changed }))
   await $.session.measure(RESET_MEASURE)
   const ui = await $.ui.mount({ plugin: 'usage-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
-  expect((await ui.find({ type: 'Text', text: '23% · 2시간 13분 후 초기화' }))?.props.inverse).toBe(true)
-  expect(await ui.find({ type: 'Text', text: '40% · 3일 0시간 후 초기화' })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: '40% · 3일 0시간 후 초기화' }))?.props.inverse).toBe(true)
   expect((await ui.find({ type: 'Text', text: /^ *30% *$/ }))?.props.inverse).toBe(true)
   await ui.unmount()
 })
@@ -296,10 +289,9 @@ test('the desktop hover card holds plain text: the percent in its color, then wh
   on('session.measure', ($, e) => ({ changed: e.changed }))
   await $.session.measure(RESET_MEASURE)
   const ui = await $.ui.mount({ plugin: 'usage-mods', surface: 'desktop', component: 'AbovePrompt', props: PROPS })
-  const percent = await ui.find({ type: 'Text', text: '23%' })
+  const percent = await ui.find({ type: 'Text', text: '40%' })
   expect(percent?.props).toMatchObject({ bold: true, color: 'success' })
   expect(percent?.props.inverse).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: ' · 2시간 13분 후 초기화' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: ' · 3일 0시간 후 초기화' })).toBeDefined()
   // No padding to the bar's width around a short percent.
   expect(await ui.find({ type: 'Text', text: '30%' })).toBeDefined()
@@ -1347,4 +1339,18 @@ test('a helper\'s monitor shows as one from the stop\'s snapshot, though the sna
   await world.clock.advance(SNAPSHOT_GRACE_MS)
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'm5', type: 'shell', status: 'running', description: 'Watch the log', command: 'tail -f app.log' }] })
   expect(await bandText($)).toContain('◌ 백그라운드: 지켜보기 — Watch the log')
+})
+
+test('the 5-hour limit Claude dropped draws no meter, even when the engine still reports it', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  await $.session.measure(RESET_MEASURE)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ plugin: 'usage-mods', surface, component: 'AbovePrompt', props: PROPS })
+    const drawn = JSON.stringify(await ui.drawn())
+    expect(drawn).not.toContain('5시간')
+    expect(drawn).not.toContain('five_hour')
+    expect(drawn).toContain('7일')
+    await ui.unmount()
+  }
 })

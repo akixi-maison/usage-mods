@@ -27,7 +27,10 @@ const helperAsks = atom({ plugin: 'usage-mods', key: 'helperAsks' } as const, []
 const tasks = atom({ plugin: 'usage-mods', key: 'tasks' } as const, [] as BackgroundTask[])
 const schedules = atom({ plugin: 'usage-mods', key: 'schedules' } as const, [] as Schedule[])
 
-const LABELS: Record<string, string> = { five_hour: '5시간', seven_day: '7일', spend_limit: '한도' }
+const LABELS: Record<string, string> = { seven_day: '7일', spend_limit: '한도' }
+
+/** Limits the band draws no meter for: Claude dropped its 5-hour limit, whatever the engine still reports. */
+const HIDDEN_LIMITS: ReadonlySet<string> = new Set(['five_hour'])
 
 const toUsage = (m: Pick<SessionMeasureInput, 'context' | 'rateLimits' | 'cost'>): Usage => ({
   contextPercent: m.context.percent,
@@ -41,7 +44,7 @@ export type Meter = { key: string; label: string; percent: number }
 
 export const meters = (u: Usage): Meter[] => [
   { key: 'context', label: '컨텍스트', percent: u.contextPercent ?? 0 },
-  ...u.limits.map(l => ({ key: l.kind, label: LABELS[l.kind] ?? l.kind, percent: l.percentUsed })),
+  ...u.limits.filter(l => !HIDDEN_LIMITS.has(l.kind)).map(l => ({ key: l.kind, label: LABELS[l.kind] ?? l.kind, percent: l.percentUsed })),
 ]
 
 export const bar = (percent: number): string => {
@@ -119,7 +122,7 @@ export const weeklyReset = (u: Usage, now: number): string | null => {
   return resetsAt === undefined ? null : `초기화까지 ${timeLeft(resetsAt, now)}`
 }
 
-/** Whether the account has a subscription's 5-hour or 7-day limits, which are what bound its use. */
+/** Whether the account has a subscription's 7-day limit (or the 5-hour one it once had), which bounds its use. */
 export const isSubscription = (u: Usage): boolean =>
   u.limits.some(l => l.kind === 'five_hour' || l.kind === 'seven_day')
 
