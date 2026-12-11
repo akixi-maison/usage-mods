@@ -18,6 +18,7 @@ import {
   describePrompt,
   describeTool,
   elapsed,
+  fillPercent,
   endedTaskIds,
   fireSchedule,
   hasCompacted,
@@ -202,6 +203,20 @@ for (const [answer, expected] of [['예', 1], ['아니오', 0]] as const) {
     await ui.unmount()
   })
 }
+
+test('the context meter fills against the auto-compact window, not the model\'s', async ($, on) => {
+  expect(fillPercent(200000, 400000, 20)).toBe(50)
+  expect(fillPercent(undefined, 400000, 20)).toBe(20)
+  expect(fillPercent(200000, undefined, 20)).toBe(20)
+  on('session.measure', ($, e) => ({ changed: e.changed }))
+  // The fields the meter reads; a real breakdown carries the rest.
+  const breakdown = { rawMaxTokens: 400000 } as never
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1000000, breakdown }, rateLimits: [] } }))
+  await $.session.measure({ ...MEASURE, context: { window: 1000000, tokens: 200000, percent: 20 }, changed: ['context'] })
+  const ui = await $.ui.mount({ plugin: 'usage-mods', surface: 'desktop', component: 'AbovePrompt', props: PROPS })
+  expect((await ui.findAll({ type: 'Svg' }))[0]?.props.alt).toBe('컨텍스트 50%')
+  await ui.unmount()
+})
 
 test('the button stays off after a compaction until the model answers again', async ($, on) => {
   on('session.measure', ($, e) => ({ changed: e.changed }))

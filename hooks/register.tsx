@@ -35,6 +35,20 @@ const toUsage = (m: Pick<SessionMeasureInput, 'context' | 'rateLimits' | 'cost'>
   usd: m.cost?.usd,
 })
 
+/** The fill as a whole percent of `window`; the engine's own percent where either is missing. */
+export const fillPercent = (tokens: number | undefined, window: number | undefined, fallback: number | undefined) =>
+  tokens !== undefined && window !== undefined && window > 0 ? Math.round((tokens / window) * 100) : fallback
+
+/**
+ * The usage the band shows, its context meter over the window /context measures against: the engine's
+ * own percent is over the model's window (1M), while auto-compact may work to a smaller one (400K since 2.1.334).
+ */
+const readUsage = async ($: EngineInterface, m: Pick<SessionMeasureInput, 'context' | 'rateLimits' | 'cost'>): Promise<Usage> => {
+  // shortcut: a failed read falls back to the model-window percent, so /compact's before/after could mix bases; cache the last window if that shows up.
+  const window = await $.session.usage({ breakdown: 'summary' }).then(u => u.context.breakdown?.rawMaxTokens, () => undefined)
+  return { ...toUsage(m), contextPercent: fillPercent(m.context.tokens, window, m.context.percent) }
+}
+
 const BAR_WIDTH = 10
 
 export type Meter = { key: string; label: string; percent: number }
@@ -953,9 +967,10 @@ export const hasCompacted = (before: number, after: number | undefined): boolean
 
 const endCompactCommand = async ($: EngineInterface, before: number, output: string) => {
   const now = await $.session.usage()
-  await update($, usage, () => toUsage(now))
-  trace($, `/compact command ended, context ${before}% → ${now.context.percent}%: ${output || '(no output)'}`)
-  if (hasCompacted(before, now.context.percent)) {
+  const measured = await readUsage($, now)
+  await update($, usage, () => measured)
+  trace($, `/compact command ended, context ${before}% → ${measured.contextPercent}%: ${output || '(no output)'}`)
+  if (hasCompacted(before, measured.contextPercent)) {
     await finishWaiting($, '컨텍스트를 압축했어요')
   } else {
     await finishWaiting($, output ? `압축되지 않았어요: ${output}` : '압축되지 않았어요')
@@ -1009,8 +1024,8 @@ const runCompact = async ($: EngineInterface) => {
         $.ui.toast(`압축하지 않았어요: ${result.skip}`)
       } else {
         trace($, 'compacted')
-        const after = await $.session.usage()
-        await update($, usage, () => toUsage(after))
+        const after = await readUsage($, await $.session.usage())
+        await update($, usage, () => after)
         $.ui.toast('컨텍스트를 압축했어요')
       }
     } catch (error) {
@@ -1064,8 +1079,8 @@ export const register: Register = on => {
     // A reload drops the module's waiting /compact, so the band starts out of it.
     await update($, isCompacting, () => false)
     await update($, isTurnRunning, () => false)
-    const u = await $.session.usage()
-    await update($, usage, () => toUsage(u))
+    const u = await readUsage($, await $.session.usage())
+    await update($, usage, () => u)
     await tick($)
     $.clock.every(MINUTE, () => void tick($))
     await quietly(resumeWork($))
@@ -1142,7 +1157,8 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {
-    await update($, usage, () => toUsage(e))
+    const u = await readUsage($, e)
+    await update($, usage, () => u)
     return next(e)
   })
 
