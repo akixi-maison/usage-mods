@@ -12,9 +12,9 @@ import {
   bar,
   BAR_PX,
   barSvg,
-  weekCells,
+  weekBar,
   weekColor,
-  weekDay,
+  weekElapsed,
   weekSvg,
   WEEK_PX,
   cacheNote,
@@ -100,7 +100,7 @@ test('draws bars with the percent hidden until hovered', async ($, on) => {
     const ui = await $.ui.mount({ plugin: 'usage-mods', surface, component: 'AbovePrompt', props: PROPS })
     if (surface === 'terminal') {
       expect(await ui.find({ type: 'Text', text: '███░░░░░░░' })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: '█ █ █ █ █ █ ░' })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: '█████████░' })).toBeDefined()
       expect(await ui.find({ type: 'Svg' })).toBeUndefined()
     } else {
       expect(await ui.find({ type: 'Text', text: /█|░/ })).toBeUndefined()
@@ -1429,23 +1429,24 @@ test('the 7-day colors run green to 30% left, yellow to 10% left, then red', asy
   expect(weekColor(90)).toBe('error')
 })
 
-test('the day of the 7-day window counts from its start, within 1 to 7', async () => {
+test('how far through the 7-day window it is, within 0 to 1', async () => {
   // The window ends 2026-10-14 06:00 UTC, so it began 2026-10-07 06:00 UTC.
   const at = (days: number) => Date.parse('2026-10-07T06:00:00Z') + days * 24 * 3600_000
-  expect(weekDay(RESETS_AT, at(0))).toBe(1)
-  expect(weekDay(RESETS_AT, at(2.5))).toBe(3)
-  expect(weekDay(RESETS_AT, at(6.99))).toBe(7)
-  expect(weekDay(RESETS_AT, at(9))).toBe(7)
-  expect(weekDay(RESETS_AT, at(-1))).toBe(1)
-  expect(weekDay(undefined, at(2))).toBeNull()
+  expect(weekElapsed(RESETS_AT, at(0))).toBe(0)
+  expect(weekElapsed(RESETS_AT, at(3.5))).toBe(0.5)
+  expect(weekElapsed(RESETS_AT, at(9))).toBe(1)
+  expect(weekElapsed(RESETS_AT, at(-1))).toBe(0)
+  expect(weekElapsed(undefined, at(2))).toBeNull()
 })
 
-test('the 7-day bar is cut into seven, with a dot under today', async () => {
-  const svg = weekSvg(40, 'success', 3)
-  expect([...svg.matchAll(/<line /g)]).toHaveLength(6)
-  expect(svg).toContain('<circle cx="34.3"')
-  expect(weekSvg(40, 'success', null)).not.toContain('<circle')
-  expect(weekCells(40, 3)).toEqual({ cells: '█ █ ▊ ░ ░ ░ ░', dots: '    ●        ' })
-  expect(weekCells(0, null).dots).toBe('             ')
-  expect(weekCells(100, 7).cells).toBe('█ █ █ █ █ █ █')
+test('the 7-day bar carries one line at how far through the window it is', async () => {
+  const svg = weekSvg(40, 'success', 0.5)
+  expect([...svg.matchAll(/<line /g)]).toHaveLength(1)
+  expect(svg).toContain('<line x1="48"')
+  expect(weekSvg(40, 'success', 0)).toContain('<line x1="1"')
+  expect(weekSvg(40, 'success', 1)).toContain('<line x1="95"')
+  expect(weekSvg(40, 'success', null)).not.toContain('<line')
+  expect(weekBar(40, 0.5)).toBe('████░│░░░░')
+  expect(weekBar(40, null)).toBe('████░░░░░░')
+  expect(weekBar(40, 1)).toBe('████░░░░░│')
 })
