@@ -111,6 +111,8 @@ test('draws bars with the percent hidden until hovered', async ($, on) => {
     expect(await ui.find({ key: 'seven_day-bar' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /사용량/ })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /85%/ })).toBeDefined()
+    // With no reset time known, only what is left shows.
+    expect(await ui.find({ type: 'Text', text: ' 남음' })).toBeDefined()
     // A subscription (the 7-day limit) is not billed by the cost, so it is left out.
     expect(await ui.find({ type: 'Text', text: /\$0\.50/ })).toBeUndefined()
     await ui.unmount()
@@ -267,8 +269,8 @@ test('draws what is left and the countdown beside the 7-day bar, with no cost on
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'usage-mods', surface, component: 'AbovePrompt', props: PROPS })
     const week = JSON.stringify(await ui.find({ key: 'seven_day' }))
-    expect(week).toContain('60% 남음')
-    expect(week).toContain('3일 0시간 남음')
+    expect(week).toContain('60%')
+    expect(week).toContain(' / 3일 0시간 남음')
     expect(week).not.toContain('초기화까지')
     const drawn = JSON.stringify(await ui.drawn())
     expect(drawn).not.toContain('0.50')
@@ -1414,10 +1416,10 @@ test('the clock shows the time now and the cache lapse an hour after the last re
 })
 
 test('the 7-day bar says how much of it is left, within 0 to 100', async () => {
-  expect(leftText(23)).toBe('77% 남음')
-  expect(leftText(100)).toBe('0% 남음')
-  expect(leftText(120)).toBe('0% 남음')
-  expect(leftText(-5)).toBe('100% 남음')
+  expect(leftText(23)).toBe('77%')
+  expect(leftText(100)).toBe('0%')
+  expect(leftText(120)).toBe('0%')
+  expect(leftText(-5)).toBe('100%')
 })
 
 test('the 7-day colors run green to 30% left, yellow to 10% left, then red', async () => {

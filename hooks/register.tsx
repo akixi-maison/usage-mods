@@ -168,8 +168,8 @@ export const weeklyReset = (u: Usage, now: number): string | null => {
   return resetsAt === undefined ? null : `${timeLeft(resetsAt, now)} 남음`
 }
 
-/** `77% 남음`: what a meter has not used yet. */
-export const leftText = (percent: number): string => `${Math.min(Math.max(100 - percent, 0), 100)}% 남음`
+/** `77%`: what a meter has not used yet. */
+export const leftText = (percent: number): string => `${Math.min(Math.max(100 - percent, 0), 100)}%`
 
 /** Whether the account has a subscription's 5-hour or 7-day limits, which are what bound its use. */
 export const isSubscription = (u: Usage): boolean =>
@@ -1414,7 +1414,7 @@ export const register: Register = on => {
             </Box>
           </Box>
           {isWeek ? <Text color={color}> {leftText(m.percent)}</Text> : null}
-          {isWeek && reset !== null ? <Text dimColor> · {reset}</Text> : null}
+          {isWeek ? <Text dimColor>{reset === null ? ' 남음' : ` / ${reset}`}</Text> : null}
         </Box>
       )
     }
