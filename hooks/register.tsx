@@ -508,6 +508,16 @@ export const backgroundRow = (helpers: number, asked: boolean, list: readonly Ba
   return { text: `${dot} 백그라운드에서 아직 일하는 중 · ${backgroundParts(helpers, list).join(' · ')}${asking}`, tone: 'claude', bold: false }
 }
 
+/** The local time of day as HH:MM. */
+export const clockText = (ms: number): string => new Date(ms).toTimeString().slice(0, 5)
+
+/** The first status row's right side: the time now and when the prompt cache lapses (an hour after the last request). */
+export const cacheNote = (w: Work, now: number): string => {
+  const isOver = w.phase !== 'working' && w.phase !== 'idle' && w.startedAt > 0
+  const lastRequest = isOver ? w.startedAt + w.durationMs : now
+  return `${clockText(now)} · cache 만료 ${clockText(lastRequest + HOUR)}`
+}
+
 /** The status rows, top first: none before the session's first turn. */
 export const statusRows = (s: StatusInput): StatusRow[] => {
   const { work: w } = s
@@ -1284,14 +1294,28 @@ export const register: Register = on => {
     const { Box, Button, Text } = table
 
     // The work status sits above the meters, one row a line, each cut at the band's edge.
+    // The first row also carries the clock, flush right.
+    const clock = status.length === 0 ? '' : cacheNote(w, await $.clock.now())
     const statusBox =
       status.length === 0 ? null : (
         <Box key="status" flexDirection="column">
-          {status.map(row => (
-            <Text {...(row.tone === 'dim' ? { dimColor: true } : { color: row.tone })} bold={row.bold} wrap="truncate-end">
-              {row.text}
-            </Text>
-          ))}
+          {status.map((row, i) => {
+            const line = (
+              <Text {...(row.tone === 'dim' ? { dimColor: true } : { color: row.tone })} bold={row.bold} wrap="truncate-end">
+                {row.text}
+              </Text>
+            )
+            return i > 0 ? (
+              line
+            ) : (
+              <Box key="status-head" flexDirection="row" justifyContent="space-between">
+                <Box flexShrink={1}>{line}</Box>
+                <Box flexShrink={0} marginLeft={2}>
+                  <Text dimColor>{clock}</Text>
+                </Box>
+              </Box>
+            )
+          })}
         </Box>
       )
     if (u === null) {

@@ -12,7 +12,9 @@ import {
   bar,
   BAR_PX,
   barSvg,
+  cacheNote,
   canCompact,
+  clockText,
   costText,
   deletedScheduleId,
   describePrompt,
@@ -134,6 +136,7 @@ test('compaction is possible only between turns once the model has answered', as
 })
 
 test('the button is disabled while a turn runs and enabled between turns', async ($, on) => {
+  mock.clock(on) // the band asks the clock for the time it shows
   on('session.measure', ($, e) => ({ changed: e.changed }))
   await $.session.measure(MEASURE)
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -483,6 +486,7 @@ test('the command compacted when the context fill dropped or is unknown again', 
 })
 
 test('the button is off while a turn runs even when the band is told it is idle', async ($, on) => {
+  mock.clock(on) // the band asks the clock for the time it shows
   on('session.measure', ($, e) => ({ changed: e.changed }))
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
@@ -1390,4 +1394,13 @@ test('the 5-hour meter shows on a plan that has the limit, and not on one withou
     expect(drawn).not.toContain('5시간')
     expect(drawn).toContain('7일')
   }
+})
+
+test('the clock shows the time now and the cache lapse an hour after the last request', async () => {
+  const at = (h: number, m: number) => new Date(2026, 0, 1, h, m).getTime()
+  expect(clockText(at(9, 5))).toBe('09:05')
+  // Working: the cache is kept fresh by the running turn, so the lapse counts from now.
+  expect(cacheNote({ ...WORKING, startedAt: at(9, 0) }, at(9, 5))).toBe('09:05 · cache 만료 10:05')
+  // Done: it counts from the turn's end, however long ago.
+  expect(cacheNote({ ...WORKING, phase: 'done', startedAt: at(9, 0), durationMs: 12_000 }, at(9, 30))).toBe('09:30 · cache 만료 10:00')
 })
