@@ -12,6 +12,11 @@ import {
   bar,
   BAR_PX,
   barSvg,
+  weekCells,
+  weekColor,
+  weekDay,
+  weekSvg,
+  WEEK_PX,
   cacheNote,
   canCompact,
   clockText,
@@ -26,6 +31,7 @@ import {
   hasCompacted,
   hoverParts,
   hoverText,
+  leftText,
   isBusyAgent,
   isHeadlessRefusal,
   LOG_FILE,
@@ -94,13 +100,13 @@ test('draws bars with the percent hidden until hovered', async ($, on) => {
     const ui = await $.ui.mount({ plugin: 'usage-mods', surface, component: 'AbovePrompt', props: PROPS })
     if (surface === 'terminal') {
       expect(await ui.find({ type: 'Text', text: '███░░░░░░░' })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: '█████████░' })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: '█ █ █ █ █ █ ░' })).toBeDefined()
       expect(await ui.find({ type: 'Svg' })).toBeUndefined()
     } else {
       expect(await ui.find({ type: 'Text', text: /█|░/ })).toBeUndefined()
       const bars = await ui.findAll({ type: 'Svg' })
       expect(bars.map(b => b.props.alt)).toEqual(['컨텍스트 30%', '7일 85%'])
-      expect(bars[1]?.props).toMatchObject({ source: barSvg(85, 'warning'), ...BAR_PX })
+      expect(bars[1]?.props).toMatchObject({ source: weekSvg(85, 'warning', null), ...WEEK_PX })
     }
     expect(await ui.find({ key: 'seven_day-bar' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /사용량/ })).toBeUndefined()
@@ -236,16 +242,16 @@ const RESETS_AT = '2026-10-14T06:00:00Z'
 
 test('counts down to the 7-day reset in days, then hours, then minutes', async () => {
   const u = { limits: [{ kind: 'seven_day', percentUsed: 40, resetsAt: RESETS_AT }] }
-  expect(weeklyReset(u, NOW)).toBe('초기화까지 3일 0시간')
-  expect(weeklyReset(u, NOW + 25 * 3600_000 + 13 * 60_000)).toBe('초기화까지 1일 22시간')
-  expect(weeklyReset(u, NOW + 49 * 3600_000 + 13 * 60_000)).toBe('초기화까지 22시간 47분')
-  expect(weeklyReset(u, NOW + 72 * 3600_000 - 13 * 60_000)).toBe('초기화까지 13분')
+  expect(weeklyReset(u, NOW)).toBe('3일 0시간 남음')
+  expect(weeklyReset(u, NOW + 25 * 3600_000 + 13 * 60_000)).toBe('1일 22시간 남음')
+  expect(weeklyReset(u, NOW + 49 * 3600_000 + 13 * 60_000)).toBe('22시간 47분 남음')
+  expect(weeklyReset(u, NOW + 72 * 3600_000 - 13 * 60_000)).toBe('13분 남음')
   expect(weeklyReset({ limits: [{ kind: 'seven_day', percentUsed: 40 }] }, NOW)).toBeNull()
   expect(weeklyReset({ limits: [] }, NOW)).toBeNull()
 })
 
 // Three days of minute ticks run one by one on the mocked clock: more than the default 5 s.
-test('draws the countdown beside the 7-day bar, with no cost on a subscription, and moves it every minute', { timeoutMs: 60_000 }, async ($, on) => {
+test('draws what is left and the countdown beside the 7-day bar, with no cost on a subscription, and moves it every minute', { timeoutMs: 60_000 }, async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.measure', ($, e) => ({ changed: e.changed }))
@@ -260,15 +266,17 @@ test('draws the countdown beside the 7-day bar, with no cost on a subscription, 
   await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'usage-mods', surface, component: 'AbovePrompt', props: PROPS })
-    expect(await ui.find({ type: 'Text', text: /^ ?초기화까지 3일 0시간$/ })).toBeDefined()
-    expect(JSON.stringify(await ui.find({ key: 'seven_day' }))).toContain('초기화까지 3일 0시간')
+    const week = JSON.stringify(await ui.find({ key: 'seven_day' }))
+    expect(week).toContain('60% 남음')
+    expect(week).toContain('3일 0시간 남음')
+    expect(week).not.toContain('초기화까지')
     const drawn = JSON.stringify(await ui.drawn())
     expect(drawn).not.toContain('0.50')
     await ui.unmount()
   }
   await clock.advance(72 * 3600_000 - 13 * 60_000)
   const ui = await $.ui.mount({ plugin: 'usage-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
-  expect(await ui.find({ type: 'Text', text: /^ ?초기화까지 13분$/ })).toBeDefined()
+  expect(JSON.stringify(await ui.find({ key: 'seven_day' }))).toContain('13분 남음')
   await ui.unmount()
 })
 
@@ -1403,4 +1411,39 @@ test('the clock shows the time now and the cache lapse an hour after the last re
   expect(cacheNote({ ...WORKING, startedAt: at(9, 0) }, at(9, 5))).toBe('09:05 · cache 만료 10:05')
   // Done: it counts from the turn's end, however long ago.
   expect(cacheNote({ ...WORKING, phase: 'done', startedAt: at(9, 0), durationMs: 12_000 }, at(9, 30))).toBe('09:30 · cache 만료 10:00')
+})
+
+test('the 7-day bar says how much of it is left, within 0 to 100', async () => {
+  expect(leftText(23)).toBe('77% 남음')
+  expect(leftText(100)).toBe('0% 남음')
+  expect(leftText(120)).toBe('0% 남음')
+  expect(leftText(-5)).toBe('100% 남음')
+})
+
+test('the 7-day colors run green to 30% left, yellow to 10% left, then red', async () => {
+  expect(weekColor(69.9)).toBe('success')
+  expect(weekColor(70)).toBe('warning')
+  expect(weekColor(89.9)).toBe('warning')
+  expect(weekColor(90)).toBe('error')
+})
+
+test('the day of the 7-day window counts from its start, within 1 to 7', async () => {
+  // The window ends 2026-10-14 06:00 UTC, so it began 2026-10-07 06:00 UTC.
+  const at = (days: number) => Date.parse('2026-10-07T06:00:00Z') + days * 24 * 3600_000
+  expect(weekDay(RESETS_AT, at(0))).toBe(1)
+  expect(weekDay(RESETS_AT, at(2.5))).toBe(3)
+  expect(weekDay(RESETS_AT, at(6.99))).toBe(7)
+  expect(weekDay(RESETS_AT, at(9))).toBe(7)
+  expect(weekDay(RESETS_AT, at(-1))).toBe(1)
+  expect(weekDay(undefined, at(2))).toBeNull()
+})
+
+test('the 7-day bar is cut into seven, with a dot under today', async () => {
+  const svg = weekSvg(40, 'success', 3)
+  expect([...svg.matchAll(/<line /g)]).toHaveLength(6)
+  expect(svg).toContain('<circle cx="34.3"')
+  expect(weekSvg(40, 'success', null)).not.toContain('<circle')
+  expect(weekCells(40, 3)).toEqual({ cells: '█ █ ▊ ░ ░ ░ ░', dots: '    ●        ' })
+  expect(weekCells(0, null).dots).toBe('             ')
+  expect(weekCells(100, 7).cells).toBe('█ █ █ █ █ █ █')
 })

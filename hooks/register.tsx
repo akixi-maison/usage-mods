@@ -72,23 +72,58 @@ export const meterColor = (percent: number): 'error' | 'warning' | 'success' =>
 export const BAR_PX = { width: 96, height: 6 }
 const BAR_FILL: Record<ReturnType<typeof meterColor>, string> = { success: '#2f9e57', warning: '#c27c0e', error: '#d93f3f' }
 
-/** The bar as SVG: the fill in proportion, clamped, never thinner than its own height once above 0. */
-export const barSvg = (percent: number, color: ReturnType<typeof meterColor>): string => {
+const barRects = (percent: number, color: ReturnType<typeof meterColor>): string => {
   const { width, height } = BAR_PX
   const p = Math.min(Math.max(percent, 0), 100)
   const filled = p === 0 ? 0 : Math.max((p / 100) * width, height)
   const rect = (w: number, paint: string) =>
     `<rect width="${Number(w.toFixed(1))}" height="${height}" rx="${height / 2}" ${paint}/>`
+  return rect(width, 'fill="#808080" fill-opacity="0.25"') + (filled === 0 ? '' : rect(filled, `fill="${BAR_FILL[color]}"`))
+}
+
+/** The bar as SVG: the fill in proportion, clamped, never thinner than its own height once above 0. */
+export const barSvg = (percent: number, color: ReturnType<typeof meterColor>): string => {
+  const { width, height } = BAR_PX
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${barRects(percent, color)}</svg>`
+}
+
+// The 7-day bar is cut into its seven days, with a dot below the day it is today. A workweek spends about
+// a fifth a day, so green runs to 30% left (the last day's share and some room) and red starts at 10%.
+export const WEEK_DAYS = 7
+export const weekColor = (percent: number): ReturnType<typeof meterColor> =>
+  percent >= 90 ? 'error' : percent >= 70 ? 'warning' : 'success'
+
+/** Which day of the 7-day window it is, 1 to 7; null where the window's reset time is unknown. */
+export const weekDay = (resetsAt: string | undefined, now: number): number | null =>
+  resetsAt === undefined ? null : Math.min(Math.max(Math.floor((now - (Date.parse(resetsAt) - WEEK_DAYS * DAY)) / DAY) + 1, 1), WEEK_DAYS)
+
+export const WEEK_PX = { width: BAR_PX.width, height: BAR_PX.height + 6 }
+
+/** The 7-day bar as SVG: the bar with a see-through gap between days and a dot under today. */
+export const weekSvg = (percent: number, color: ReturnType<typeof meterColor>, day: number | null): string => {
+  const { width, height } = BAR_PX
+  const x = (days: number) => Number(((days * width) / WEEK_DAYS).toFixed(1))
+  const cuts = Array.from({ length: WEEK_DAYS - 1 }, (_, i) => `<line x1="${x(i + 1)}" x2="${x(i + 1)}" y1="0" y2="${height}" stroke="#000" stroke-width="1.5"/>`).join('')
+  const dot = day === null ? '' : `<circle cx="${x(day - 0.5)}" cy="${height + 4}" r="2" fill="#808080"/>`
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-    rect(width, 'fill="#808080" fill-opacity="0.25"') +
-    (filled === 0 ? '' : rect(filled, `fill="${BAR_FILL[color]}"`)) +
-    '</svg>'
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${WEEK_PX.width}" height="${WEEK_PX.height}" viewBox="0 0 ${WEEK_PX.width} ${WEEK_PX.height}">` +
+    `<mask id="cut"><rect width="${width}" height="${height}" fill="#fff"/>${cuts}</mask>` +
+    `<g mask="url(#cut)">${barRects(percent, color)}</g>${dot}</svg>`
   )
 }
 
-const center = (text: string): string => {
-  const pad = Math.max(BAR_WIDTH - text.length, 0)
+/** The 7-day bar in terminal glyphs: a cell a day, filled by eighths, and a row of dots with one under today. */
+export const weekCells = (percent: number, day: number | null): { cells: string; dots: string } => {
+  const cells = Array.from({ length: WEEK_DAYS }, (_, i) => {
+    const eighths = Math.round(Math.min(Math.max((percent / 100) * WEEK_DAYS - i, 0), 1) * 8)
+    return eighths === 0 ? '░' : eighths === 8 ? '█' : '▏▎▍▌▋▊▉'[eighths - 1]
+  })
+  return { cells: cells.join(' '), dots: cells.map((_, i) => (i === (day ?? 0) - 1 ? '●' : ' ')).join(' ') }
+}
+const WEEK_CELLS_WIDTH = 2 * WEEK_DAYS - 1
+
+const center = (text: string, width = BAR_WIDTH): string => {
+  const pad = Math.max(width - text.length, 0)
   const left = Math.floor(pad / 2)
   return ' '.repeat(left) + text + ' '.repeat(pad - left)
 }
@@ -127,11 +162,14 @@ export const timeLeftMs = (span: number): string => {
   return days > 0 ? `${days}일 ${hours}시간` : hours > 0 ? `${hours}시간 ${minutes}분` : `${minutes}분`
 }
 
-/** `초기화까지 3일 0시간`; null while the 7-day window has no reset time. */
+/** `3일 0시간 남음`; null while the 7-day window has no reset time. */
 export const weeklyReset = (u: Usage, now: number): string | null => {
   const resetsAt = u.limits.find(l => l.kind === 'seven_day')?.resetsAt
-  return resetsAt === undefined ? null : `초기화까지 ${timeLeft(resetsAt, now)}`
+  return resetsAt === undefined ? null : `${timeLeft(resetsAt, now)} 남음`
 }
+
+/** `77% 남음`: what a meter has not used yet. */
+export const leftText = (percent: number): string => `${Math.min(Math.max(100 - percent, 0), 100)}% 남음`
 
 /** Whether the account has a subscription's 5-hour or 7-day limits, which are what bound its use. */
 export const isSubscription = (u: Usage): boolean =>
@@ -1336,7 +1374,7 @@ export const register: Register = on => {
     const hoverCard = (m: Meter, color: ReturnType<typeof meterColor>) => {
       const { percent, reset } = hoverParts(u, m, now)
       return e.surface === 'terminal' ? (
-        <Text bold inverse color={color}>{center(hoverText(u, m, now))}</Text>
+        <Text bold inverse color={color}>{center(hoverText(u, m, now), m.key === 'seven_day' ? WEEK_CELLS_WIDTH : BAR_WIDTH)}</Text>
       ) : (
         <Box flexDirection="row">
           <Text bold color={color}>{percent}</Text>
@@ -1346,23 +1384,37 @@ export const register: Register = on => {
     }
 
     const meter = (m: Meter) => {
-      const color = meterColor(m.percent)
-      // The weekly countdown sits beside the 7-day bar it belongs to.
-      const after = m.key === 'seven_day' ? reset : null
+      // The 7-day bar is cut into days, and is followed by what is left of it, then the countdown to its reset.
+      const isWeek = m.key === 'seven_day'
+      const color = isWeek ? weekColor(m.percent) : meterColor(m.percent)
+      const day = isWeek ? weekDay(u.limits.find(l => l.kind === 'seven_day')?.resetsAt, now) : null
+      const week = isWeek ? weekCells(m.percent, day) : null
       return (
         <Box key={m.key} flexDirection="row" alignItems="center" marginRight={2}>
           <Text dimColor>{m.label} </Text>
-          <Box key={`${m.key}-bar`}>
+          <Box key={`${m.key}-bar`} flexDirection="column">
             {Svg === undefined ? (
-              <Text color={color}>{bar(m.percent)}</Text>
+              week === null ? (
+                <Text color={color}>{bar(m.percent)}</Text>
+              ) : (
+                <Box key="week-cells" flexDirection="column">
+                  <Text color={color}>{week.cells}</Text>
+                  <Text dimColor>{week.dots}</Text>
+                </Box>
+              )
             ) : (
-              <Svg source={barSvg(m.percent, color)} alt={`${m.label} ${m.percent}%`} {...BAR_PX} />
+              <Svg
+                source={isWeek ? weekSvg(m.percent, color, day) : barSvg(m.percent, color)}
+                alt={`${m.label} ${m.percent}%`}
+                {...(isWeek ? WEEK_PX : BAR_PX)}
+              />
             )}
             <Box position="absolute" top={0} left={0} display="none" hover={{ display: 'flex' }}>
               {hoverCard(m, color)}
             </Box>
           </Box>
-          {after === null ? null : <Text dimColor> {after}</Text>}
+          {isWeek ? <Text color={color}> {leftText(m.percent)}</Text> : null}
+          {isWeek && reset !== null ? <Text dimColor> · {reset}</Text> : null}
         </Box>
       )
     }
