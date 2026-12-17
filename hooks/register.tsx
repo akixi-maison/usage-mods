@@ -97,6 +97,14 @@ export const weekColor = (percent: number): ReturnType<typeof meterColor> =>
 export const weekElapsed = (resetsAt: string | undefined, now: number): number | null =>
   resetsAt === undefined ? null : Math.min(Math.max(1 - (Date.parse(resetsAt) - now) / (7 * DAY), 0), 1)
 
+// A workweek is five days of seven, so use is expected to run ahead of the calendar by 7/5. The line takes the
+// color of how far the fill is past that plan: green to 10 points over, yellow to 25, then red.
+export const WORKWEEK = 7 / 5
+export const paceColor = (percent: number, elapsed: number): ReturnType<typeof meterColor> => {
+  const over = percent - Math.min(elapsed * WORKWEEK, 1) * 100
+  return over > 25 ? 'error' : over > 10 ? 'warning' : 'success'
+}
+
 // Taller than the bar so the line stands out above and below it, which also centers the bar on its label.
 export const WEEK_PX = { width: BAR_PX.width, height: BAR_PX.height + 6 }
 
@@ -104,20 +112,23 @@ export const WEEK_PX = { width: BAR_PX.width, height: BAR_PX.height + 6 }
 export const weekSvg = (percent: number, color: ReturnType<typeof meterColor>, elapsed: number | null): string => {
   const { width, height } = WEEK_PX
   const x = elapsed === null ? 0 : Number(Math.min(Math.max(elapsed * width, 1), width - 1).toFixed(1))
-  const line = elapsed === null ? '' : `<line x1="${x}" x2="${x}" y1="0" y2="${height}" stroke="#808080" stroke-width="2" stroke-linecap="round"/>`
+  // A pale edge under the line keeps it readable where it crosses a fill of its own color.
+  const line = (stroke: string, w: number, extra = '') => `<line x1="${x}" x2="${x}" y1="0" y2="${height}" stroke="${stroke}" stroke-width="${w}" stroke-linecap="round"${extra}/>`
+  const marker = elapsed === null ? '' : line('#fff', 4, ' stroke-opacity="0.85"') + line(BAR_FILL[paceColor(percent, elapsed)], 2)
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-    `<g transform="translate(0 ${(height - BAR_PX.height) / 2})">${barRects(percent, color)}</g>${line}</svg>`
+    `<g transform="translate(0 ${(height - BAR_PX.height) / 2})">${barRects(percent, color)}</g>${marker}</svg>`
   )
 }
 
-/** The 7-day bar in terminal glyphs: the plain bar with one cell, how far through the window it is, drawn as a line. */
-export const weekBar = (percent: number, elapsed: number | null): string => {
+/** The 7-day bar in terminal glyphs, as the cells before, at and after how far through the window it is (the middle one a line). */
+export const weekBar = (percent: number, elapsed: number | null): [string, string, string] => {
   const cells = [...bar(percent)]
-  if (elapsed !== null) {
-    cells[Math.min(Math.floor(elapsed * BAR_WIDTH), BAR_WIDTH - 1)] = '│'
+  if (elapsed === null) {
+    return [cells.join(''), '', '']
   }
-  return cells.join('')
+  const at = Math.min(Math.floor(elapsed * BAR_WIDTH), BAR_WIDTH - 1)
+  return [cells.slice(0, at).join(''), '│', cells.slice(at + 1).join('')]
 }
 
 const center = (text: string): string => {
@@ -1391,7 +1402,17 @@ export const register: Register = on => {
           <Text dimColor>{m.label} </Text>
           <Box key={`${m.key}-bar`}>
             {Svg === undefined ? (
-              <Text color={color}>{isWeek ? weekBar(m.percent, elapsed) : bar(m.percent)}</Text>
+              isWeek ? (
+                <Box key="week-cells">
+                  {weekBar(m.percent, elapsed).map((part, i) =>
+                    part === '' ? null : (
+                      <Text key={i} color={i === 1 && elapsed !== null ? paceColor(m.percent, elapsed) : color}>{part}</Text>
+                    ),
+                  )}
+                </Box>
+              ) : (
+                <Text color={color}>{bar(m.percent)}</Text>
+              )
             ) : (
               <Svg
                 source={isWeek ? weekSvg(m.percent, color, elapsed) : barSvg(m.percent, color)}

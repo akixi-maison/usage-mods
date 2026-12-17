@@ -12,6 +12,7 @@ import {
   bar,
   BAR_PX,
   barSvg,
+  paceColor,
   weekBar,
   weekColor,
   weekElapsed,
@@ -1439,14 +1440,27 @@ test('how far through the 7-day window it is, within 0 to 1', async () => {
   expect(weekElapsed(undefined, at(2))).toBeNull()
 })
 
-test('the 7-day bar carries one line at how far through the window it is', async () => {
-  const svg = weekSvg(40, 'success', 0.5)
-  expect([...svg.matchAll(/<line /g)]).toHaveLength(1)
-  expect(svg).toContain('<line x1="48"')
-  expect(weekSvg(40, 'success', 0)).toContain('<line x1="1"')
-  expect(weekSvg(40, 'success', 1)).toContain('<line x1="95"')
+test('the line is green to 10 points over a 5-in-7 workweek plan, yellow to 25, then red', async () => {
+  // Half the window gone: the plan is 70% used.
+  expect(paceColor(70, 0.5)).toBe('success')
+  expect(paceColor(80, 0.5)).toBe('success')
+  expect(paceColor(80.1, 0.5)).toBe('warning')
+  expect(paceColor(95, 0.5)).toBe('warning')
+  expect(paceColor(95.1, 0.5)).toBe('error')
+  // Past five days the plan is all of it.
+  expect(paceColor(100, 0.9)).toBe('success')
+  expect(paceColor(5, 0.9)).toBe('success')
+})
+
+test('the 7-day bar carries one line at how far through the window it is, in the pace color', async () => {
+  const lines = (svg: string) => [...svg.matchAll(/<line x1="([\d.]+)"[^>]*stroke="(#\w+)"/g)].map(m => [Number(m[1]), m[2]])
+  // A pale edge under a colored line: one mark, drawn twice.
+  expect(lines(weekSvg(40, 'success', 0.5))).toEqual([[48, '#fff'], [48, '#2f9e57']])
+  expect(lines(weekSvg(40, 'success', 0)).map(l => l[0])).toEqual([1, 1])
+  expect(lines(weekSvg(40, 'success', 1)).map(l => l[0])).toEqual([95, 95])
+  expect(lines(weekSvg(98, 'error', 0.5))[1]).toEqual([48, '#d93f3f'])
   expect(weekSvg(40, 'success', null)).not.toContain('<line')
-  expect(weekBar(40, 0.5)).toBe('████░│░░░░')
-  expect(weekBar(40, null)).toBe('████░░░░░░')
-  expect(weekBar(40, 1)).toBe('████░░░░░│')
+  expect(weekBar(40, 0.5)).toEqual(['████░', '│', '░░░░'])
+  expect(weekBar(40, null)).toEqual(['████░░░░░░', '', ''])
+  expect(weekBar(40, 1)).toEqual(['████░░░░░', '│', ''])
 })
