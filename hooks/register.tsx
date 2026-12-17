@@ -558,11 +558,17 @@ export const backgroundRow = (helpers: number, asked: boolean, list: readonly Ba
 /** The local time of day as HH:MM. */
 export const clockText = (ms: number): string => new Date(ms).toTimeString().slice(0, 5)
 
-/** The first status row's right side: the time now and when the prompt cache lapses (an hour after the last request). */
-export const cacheNote = (w: Work, now: number): string => {
+/** The first status row's right side: the time now, and when the prompt cache lapses (an hour after the last request),
+ * dim until 10 minutes before it, yellow from then, red once it has. */
+export const cacheNote = (w: Work, now: number): { time: string; expiry: string; tone: 'dim' | 'warning' | 'error' } => {
   const isOver = w.phase !== 'working' && w.phase !== 'idle' && w.startedAt > 0
-  const lastRequest = isOver ? w.startedAt + w.durationMs : now
-  return `${clockText(now)} · cache 만료 ${clockText(lastRequest + HOUR)}`
+  const lapse = (isOver ? w.startedAt + w.durationMs : now) + HOUR
+  const left = lapse - now
+  return {
+    time: clockText(now),
+    expiry: `cache 만료${left <= 0 ? '됨' : ''} ${clockText(lapse)}`,
+    tone: left <= 0 ? 'error' : left <= 10 * MINUTE ? 'warning' : 'dim',
+  }
 }
 
 /** The status rows, top first: none before the session's first turn. */
@@ -1342,7 +1348,7 @@ export const register: Register = on => {
 
     // The work status sits above the meters, one row a line, each cut at the band's edge.
     // The first row also carries the clock, flush right.
-    const clock = status.length === 0 ? '' : cacheNote(w, await $.clock.now())
+    const clock = status.length === 0 ? null : cacheNote(w, await $.clock.now())
     const statusBox =
       status.length === 0 ? null : (
         <Box key="status" flexDirection="column">
@@ -1358,7 +1364,8 @@ export const register: Register = on => {
               <Box key="status-head" flexDirection="row" justifyContent="space-between">
                 <Box flexShrink={1}>{line}</Box>
                 <Box flexShrink={0} marginLeft={2}>
-                  <Text dimColor>{clock}</Text>
+                  <Text dimColor>{clock?.time} · </Text>
+                  <Text {...(clock?.tone === 'dim' ? { dimColor: true } : { color: clock?.tone })}>{clock?.expiry}</Text>
                 </Box>
               </Box>
             )

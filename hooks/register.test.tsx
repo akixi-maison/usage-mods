@@ -1411,9 +1411,20 @@ test('the clock shows the time now and the cache lapse an hour after the last re
   const at = (h: number, m: number) => new Date(2026, 0, 1, h, m).getTime()
   expect(clockText(at(9, 5))).toBe('09:05')
   // Working: the cache is kept fresh by the running turn, so the lapse counts from now.
-  expect(cacheNote({ ...WORKING, startedAt: at(9, 0) }, at(9, 5))).toBe('09:05 · cache 만료 10:05')
+  expect(cacheNote({ ...WORKING, startedAt: at(9, 0) }, at(9, 5))).toEqual({ time: '09:05', expiry: 'cache 만료 10:05', tone: 'dim' })
   // Done: it counts from the turn's end, however long ago.
-  expect(cacheNote({ ...WORKING, phase: 'done', startedAt: at(9, 0), durationMs: 12_000 }, at(9, 30))).toBe('09:30 · cache 만료 10:00')
+  const done = { ...WORKING, phase: 'done' as const, startedAt: at(9, 0), durationMs: 12_000 }
+  expect(cacheNote(done, at(9, 30))).toEqual({ time: '09:30', expiry: 'cache 만료 10:00', tone: 'dim' })
+})
+
+test('the cache lapse turns yellow in its last 10 minutes and red once it has passed', async () => {
+  const at = (h: number, m: number) => new Date(2026, 0, 1, h, m).getTime()
+  const done = { ...WORKING, phase: 'done' as const, startedAt: at(9, 0), durationMs: 0 }
+  expect(cacheNote(done, at(9, 49)).tone).toBe('dim')
+  expect(cacheNote(done, at(9, 50)).tone).toBe('warning')
+  expect(cacheNote(done, at(9, 59)).tone).toBe('warning')
+  expect(cacheNote(done, at(10, 0))).toEqual({ time: '10:00', expiry: 'cache 만료됨 10:00', tone: 'error' })
+  expect(cacheNote(done, at(11, 30)).tone).toBe('error')
 })
 
 test('the 7-day bar says how much of it is left, within 0 to 100', async () => {
